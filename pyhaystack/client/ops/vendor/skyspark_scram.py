@@ -17,6 +17,7 @@ from binascii import b2a_hex, unhexlify, b2a_base64, hexlify
 from ....util import state, scram
 from ....util.asyncexc import AsynchronousException
 from ...http.exceptions import HTTPStatusError
+from ...http.base import HTTPResponse
 
 
 class SkysparkScramAuthenticateOperation(state.HaystackOperation):
@@ -142,7 +143,16 @@ class SkysparkScramAuthenticateOperation(state.HaystackOperation):
 
     def _validate_hs_token(self, response):
         try:
-            response.reraise()  # ← AsynchronousException class
+            # Check if response is an AsynchronousException (error case) or HTTPResponse (success case)
+            if isinstance(response, AsynchronousException):
+                response.reraise()
+            elif isinstance(response, HTTPResponse):
+                # Unexpected successful response - SCRAM auth expects 401/303
+                raise Exception(
+                    f"Unexpected HTTP response status {response.status_code} during SCRAM auth handshake"
+                )
+            else:
+                raise Exception(f"Unexpected response type: {type(response)}")
         except HTTPStatusError as e:
             if e.status != 401 and e.status != 303:
                 raise
@@ -186,7 +196,16 @@ class SkysparkScramAuthenticateOperation(state.HaystackOperation):
 
     def _validate_sec_msg(self, response):
         try:
-            response.reraise()  # ← AsynchronousException class
+            # Check if response is an AsynchronousException (error case) or HTTPResponse (success case)
+            if isinstance(response, AsynchronousException):
+                response.reraise()
+            elif isinstance(response, HTTPResponse):
+                # Unexpected successful response - SCRAM auth expects 401/303
+                raise Exception(
+                    f"Unexpected HTTP response status {response.status_code} during SCRAM auth second message"
+                )
+            else:
+                raise Exception(f"Unexpected response type: {type(response)}")
         except HTTPStatusError as e:
             if e.status != 401 and e.status != 303:
                 raise
