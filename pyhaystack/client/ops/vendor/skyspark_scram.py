@@ -137,46 +137,50 @@ class SkysparkScramAuthenticateOperation(state.HaystackOperation):
                 headers={"Authorization": self.client_first_message},
                 exclude_cookies=True,
                 api=False,
+                accept_status=[200, 401, 303],
             )
         except Exception as e:
             self._state_machine.exception(result=AsynchronousException())
 
     def _validate_hs_token(self, response):
         try:
-            # Check if response is an AsynchronousException (error case) or HTTPResponse (success case)
+            # Check if we got an exception or a successful response
             if isinstance(response, AsynchronousException):
                 response.reraise()
-            elif isinstance(response, HTTPResponse):
-                # Unexpected successful response - SCRAM auth expects 401/303
-                raise Exception(
-                    f"Unexpected HTTP response status {response.status_code} during SCRAM auth handshake"
-                )
+
+            # Handle HTTPResponse (status 200, 401, or 303)
+            if response.status_code not in [200, 401, 303]:
+                raise Exception(f"Unexpected HTTP status {response.status_code} during SCRAM handshake")
+
+            server_response = response.headers.get("WWW-Authenticate")
+            if not server_response:
+                server_response = response.headers.get("www-authenticate")
+            if not server_response:
+                # Check if this is a Cloudflare Access interception
+                if response.headers.get("CF-Access-Domain") or response.headers.get("cf-access-domain"):
+                    cf_domain = response.headers.get("CF-Access-Domain") or response.headers.get("cf-access-domain")
+                    raise Exception(
+                        f"SCRAM authentication blocked by Cloudflare Access on domain: {cf_domain}. "
+                        "The Cloudflare bypass rule may have been removed. "
+                        "Please check Cloudflare Access configuration to whitelist this service."
+                    )
+                raise Exception("WWW-Authenticate/www-authenticate header not returned by server")
+
+            header_response = server_response.split(",")
+            algorithm = scram.regex_after_equal(header_response[1])
+            algorithm_name = algorithm.replace("-", "").lower()
+            if algorithm_name == "sha256":
+                self._algorithm = sha256
+                self._algorithm_name = "sha256"
+            elif algorithm_name == "sha1":
+                self._algorithm = sha1
+                self._algorithm_name = "sha1"
             else:
-                raise Exception(f"Unexpected response type: {type(response)}")
-        except HTTPStatusError as e:
-            if e.status != 401 and e.status != 303:
-                raise
-            try:
-                server_response = e.headers.get("WWW-Authenticate")
-                if not server_response:
-                    server_response = e.headers.get("www-authenticate")
-                if not server_response:
-                    raise Exception("WWW-Authenticate/www-authenticate not returned")
-                header_response = server_response.split(",")
-                algorithm = scram.regex_after_equal(header_response[1])
-                algorithm_name = algorithm.replace("-", "").lower()
-                if algorithm_name == "sha256":
-                    self._algorithm = sha256
-                    self._algorithm_name = "sha256"
-                elif algorithm_name == "sha1":
-                    self._algorithm = sha1
-                    self._algorithm_name = "sha1"
-                else:
-                    raise Exception("SHA not implemented")
-                self._handshake_token = scram.regex_after_equal(header_response[0])
-                self._state_machine.do_second_msg()
-            except Exception as e:
-                self._state_machine.exception(result=AsynchronousException())
+                raise Exception("SHA not implemented")
+            self._handshake_token = scram.regex_after_equal(header_response[0])
+            self._state_machine.do_second_msg()
+        except Exception as e:
+            self._state_machine.exception(result=AsynchronousException())
 
     def _do_second_msg(self, event):
         self._client_second_msg = "n=%s,r=%s" % (self._session._username, self._nonce)
@@ -194,48 +198,52 @@ class SkysparkScramAuthenticateOperation(state.HaystackOperation):
                 exclude_cookies=True,
                 exclude_headers=True,
                 api=False,
+                accept_status=[200, 401, 303],
             )
         except:
             self._state_machine.exception(result=AsynchronousException())
 
     def _validate_sec_msg(self, response):
         try:
-            # Check if response is an AsynchronousException (error case) or HTTPResponse (success case)
+            # Check if we got an exception or a successful response
             if isinstance(response, AsynchronousException):
                 response.reraise()
-            elif isinstance(response, HTTPResponse):
-                # Unexpected successful response - SCRAM auth expects 401/303
-                raise Exception(
-                    f"Unexpected HTTP response status {response.status_code} during SCRAM auth second message"
-                )
-            else:
-                raise Exception(f"Unexpected response type: {type(response)}")
-        except HTTPStatusError as e:
-            if e.status != 401 and e.status != 303:
-                raise
-            try:
-                header_response = e.headers.get("WWW-Authenticate")
-                if not header_response:
-                    header_response = e.headers.get("www-authenticate")
-                if not header_response:
-                    raise Exception("WWW-Authenticate/www-authenticate not returned")
-                tab_header = header_response.split(",")
-                server_data = scram.regex_after_equal(tab_header[0])
-                missing_padding = len(server_data) % 4
-                if missing_padding != 0:
-                    server_data += "=" * (4 - missing_padding)
-                server_data = scram.b64decode(server_data).decode()
-                tab_response = server_data.split(",")
-                self._server_first_msg = server_data
-                self._server_nonce = scram.regex_after_equal(tab_response[0])
-                self._server_salt = scram.regex_after_equal(tab_response[1])
-                self._server_iterations = scram.regex_after_equal(tab_response[2])
-                if not self._server_nonce.startswith(self._nonce):
-                    raise Exception("Server returned an invalid nonce.")
 
-                self._state_machine.do_server_token()
-            except Exception as e:
-                self._state_machine.exception(result=AsynchronousException())
+            # Handle HTTPResponse (status 200, 401, or 303)
+            if response.status_code not in [200, 401, 303]:
+                raise Exception(f"Unexpected HTTP status {response.status_code} during SCRAM second message")
+
+            header_response = response.headers.get("WWW-Authenticate")
+            if not header_response:
+                header_response = response.headers.get("www-authenticate")
+            if not header_response:
+                # Check if this is a Cloudflare Access interception
+                if response.headers.get("CF-Access-Domain") or response.headers.get("cf-access-domain"):
+                    cf_domain = response.headers.get("CF-Access-Domain") or response.headers.get("cf-access-domain")
+                    raise Exception(
+                        f"SCRAM authentication blocked by Cloudflare Access on domain: {cf_domain}. "
+                        "The Cloudflare bypass rule may have been removed. "
+                        "Please check Cloudflare Access configuration to whitelist this service."
+                    )
+                raise Exception("WWW-Authenticate/www-authenticate header not returned by server")
+
+            tab_header = header_response.split(",")
+            server_data = scram.regex_after_equal(tab_header[0])
+            missing_padding = len(server_data) % 4
+            if missing_padding != 0:
+                server_data += "=" * (4 - missing_padding)
+            server_data = scram.b64decode(server_data).decode()
+            tab_response = server_data.split(",")
+            self._server_first_msg = server_data
+            self._server_nonce = scram.regex_after_equal(tab_response[0])
+            self._server_salt = scram.regex_after_equal(tab_response[1])
+            self._server_iterations = scram.regex_after_equal(tab_response[2])
+            if not self._server_nonce.startswith(self._nonce):
+                raise Exception("Server returned an invalid nonce.")
+
+            self._state_machine.do_server_token()
+        except Exception as e:
+            self._state_machine.exception(result=AsynchronousException())
 
     def _do_server_token(self, event):
         client_final_no_proof = "c=%s,r=%s" % (

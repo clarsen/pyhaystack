@@ -55,7 +55,7 @@ def base64_no_padding(s):
 
 
 def regex_after_equal(s):
-    tmp_str = re.search("\=(.*)$", s, flags=0)
+    tmp_str = re.search(r"=(.*)$", s, flags=0)
     return tmp_str.group(1)
 
 
